@@ -54,18 +54,32 @@ jobs:
           build/GTube.app/Contents/MacOS/GTube --version
       - name: Launch test
         # Starts the app the way Finder does, checks it keeps running, takes
-        # screenshots (uploaded as an artifact) and prints its log.
+        # screenshots of its window (uploaded as an artifact) and prints its log.
         run: |
+          cat > build/winid.swift <<'SWIFT'
+          import CoreGraphics
+          let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+          for w in list where w[kCGWindowOwnerName as String] as? String == "GTube" && w[kCGWindowLayer as String] as? Int == 0 {
+              print(w[kCGWindowNumber as String] as? Int ?? 0)
+              break
+          }
+          SWIFT
+          wid=""
           shot() {
-            screencapture -x "build/screen-$1.png" || return 0
+            # The window alone (no shadow); the whole screen if that fails.
+            [ -n "$wid" ] && screencapture -x -o -l "$wid" "build/screen-$1.png" || screencapture -x "build/screen-$1.png" || return 0
             sips -Z 1600 "build/screen-$1.png" >/dev/null || true
           }
+          visit() { open "$1"; sleep "$2"; shot "$3"; }
           open build/GTube.app
           sleep 30
-          shot video
-          open "gtube://mode/music"
-          sleep 25
-          shot music
+          wid=$(swift build/winid.swift 2>/dev/null | head -n1)
+          echo "window id: ${wid:-none}"
+          shot trending
+          visit "gtube://open?q=lofi%20hip%20hop" 12 search
+          visit "gtube://open?q=https://www.youtube.com/@NASA" 15 channel
+          visit "gtube://mode/music" 25 music-home
+          visit "gtube://open?q=Daft%20Punk" 15 music-search
           alive=0
           pgrep -x GTube >/dev/null && alive=1
           echo "--- gtube.log"
@@ -76,7 +90,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.screenshots
         run: |
           mkdir -p docs/screenshots
-          cp build/screen-*.png docs/screenshots/
+          for f in build/screen-*.png; do cp "$f" "docs/screenshots/${f#build/screen-}"; done
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/screenshots
