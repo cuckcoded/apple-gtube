@@ -29,7 +29,7 @@ public enum Linkify {
             var n = 0
             var i = t.startIndex
             while i < t.endIndex {
-                if t[i] == "\n" {
+                if t[i].isNewline {
                     n += 1
                     if n == maxLines {
                         cut = i

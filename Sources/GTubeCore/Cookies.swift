@@ -35,7 +35,8 @@ public struct CookieJar: Sendable {
 
     public static func parseNetscape(_ text: String) -> CookieJar {
         var out: [Cookie] = []
-        for raw in text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" }) {
+        // isNewline: in Swift "\r\n" is one Character, not a "\n".
+        for raw in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             var line = String(raw)
             if line.hasSuffix("\r") { line.removeLast() }
             var httpOnly = false

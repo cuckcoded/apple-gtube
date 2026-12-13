@@ -71,7 +71,7 @@ public enum Tools {
                 }
                 let out = try await Tools.run(exe.path, ["-U"])
                 let text = String(decoding: out.stdout + out.stderr, as: UTF8.self)
-                let last = text.split(separator: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
+                let last = text.split(whereSeparator: \.isNewline).last { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
                 Log.info("yt-dlp -U: \(last.trimmingCharacters(in: .whitespaces))")
                 // A failed update is tried again next launch.
                 if out.status == 0 {
