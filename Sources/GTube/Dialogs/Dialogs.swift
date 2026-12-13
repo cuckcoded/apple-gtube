@@ -455,7 +455,13 @@ struct BrowserImportDialog: View {
 
 @MainActor func importFromBrowser(_ spec: String) {
     guard let ytdlp = Tools.ytdlp else { return toast("yt-dlp was not found. Install it with: brew install yt-dlp") }
-    let tmp = Paths.config.appendingPathComponent("import-cookies.tmp")
+    // yt-dlp dumps the browser's cookies for every site, readable by all, so
+    // they go in a folder only you can open. (Older versions used this file.)
+    try? FileManager.default.removeItem(at: Paths.config.appendingPathComponent("import-cookies.tmp"))
+    let dir = Paths.config.appendingPathComponent("import", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+    let tmp = dir.appendingPathComponent("cookies.tmp")
     try? FileManager.default.removeItem(at: tmp)
     toast("Reading browser cookies…")
     Task {

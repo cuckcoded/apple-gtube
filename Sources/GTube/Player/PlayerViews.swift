@@ -107,6 +107,20 @@ struct StatusOverlay: View {
             if player.loading && player.errorText == nil && player.waitLeft == nil {
                 ProgressView().controlSize(.large).tint(.white).allowsHitTesting(false)
             }
+            if player.holding {
+                VStack {
+                    Label("2x", systemImage: "forward.fill")
+                        .labelStyle(.titleAndIcon)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.black.opacity(0.6), in: Capsule())
+                        .padding(.top, 16)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+            }
             if let left = player.waitLeft {
                 VStack {
                     Spacer()
@@ -408,67 +422,63 @@ struct MiniControls: View {
 }
 
 /// The seek bar: what played, what is buffered, SponsorBlock segments and
-/// highlights, a segment being marked, and the time under the pointer.
+/// highlights, chapters, a segment being marked, and the time (with a
+/// storyboard frame) under the pointer.
 struct SeekBar: View {
     let player: PlayerModel
     var tint: Color = .red
-    @State private var hover: Double?
+    /// The pointer's x while hovering.
+    @State private var hoverX: Double?
     @State private var dragging: Double?
     @State private var lastSeek = Date.distantPast
 
     var body: some View {
         GeometryReader { geo in
-            let w = max(geo.size.width, 1)
+            let w = Double(max(geo.size.width, 1))
             let dur = player.duration
             let frac: (Double) -> Double = { dur > 0 ? min(max($0 / dur, 0), 1) : 0 }
             let pos = dragging ?? player.position
-            let tall = hover != nil || dragging != nil
+            let tall = hoverX != nil || dragging != nil
+            let pointer = dragging.map { frac($0) * w } ?? hoverX
+            // Read here so changes redraw the canvas.
+            let bar = BarState(chapters: player.chapters, segments: player.barSegments, buffered: player.buffered,
+                               draft: player.sbDraft, pos: pos, tall: tall, pointer: pointer)
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.25)).frame(height: tall ? 6 : 4)
-                Capsule().fill(.white.opacity(0.4)).frame(width: w * frac(player.buffered), height: tall ? 6 : 4)
-                ForEach(player.barSegments) { s in
-                    if s.point {
-                        Rectangle().fill(s.color).frame(width: 3, height: 10).offset(x: w * frac(s.start) - 1.5)
-                    } else {
-                        Rectangle().fill(s.color.opacity(0.85))
-                            .frame(width: max(w * (frac(s.end) - frac(s.start)), 2), height: tall ? 6 : 4)
-                            .offset(x: w * frac(s.start))
-                    }
+                Canvas { ctx, size in
+                    drawBar(ctx, size: size, bar, frac: frac)
                 }
-                if let d = player.sbDraft {
-                    let e = d.1 ?? pos
-                    Rectangle().fill(Color.yellow.opacity(0.7))
-                        .frame(width: max(w * abs(frac(e) - frac(d.0)), 2), height: 8)
-                        .offset(x: w * min(frac(d.0), frac(e)))
-                }
-                Capsule().fill(tint).frame(width: w * frac(pos), height: tall ? 6 : 4)
-                Circle().fill(tint).frame(width: tall ? 14 : 0, height: tall ? 14 : 0).offset(x: w * frac(pos) - (tall ? 7 : 0))
-                if let h = hover, dur > 0 {
-                    Text(label(at: h))
-                        .font(.caption.monospacedDigit())
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 4))
-                        .foregroundStyle(.white)
-                        .fixedSize()
-                        .offset(x: min(max(w * frac(h) - 24, 0), w - 60), y: -22)
-                }
+                .frame(height: 20)
+                Circle().fill(tint).frame(width: tall ? 14 : 0, height: tall ? 14 : 0).offset(x: CGFloat(w * frac(pos) - (tall ? 7 : 0)))
             }
             .frame(height: 20)
+            .overlay(alignment: .leading) {
+                if let x = hoverX, dur > 0 {
+                    let t = time(at: x, width: w)
+                    HoverPreview(text: label(at: t), frame: player.storyboard.flatMap { sb in sb.frame(t).map { (sb, $0) } })
+                        .fixedSize()
+                        .alignmentGuide(.leading) { d in
+                            // Centered over the pointer, kept inside the bar.
+                            let dw = Double(d.width)
+                            return CGFloat(-min(max(x - dw / 2, 0), max(w - dw, 0)))
+                        }
+                        .alignmentGuide(VerticalAlignment.center) { d in d.height + 6 }
+                        .allowsHitTesting(false)
+                }
+            }
             .contentShape(Rectangle())
             .onContinuousHover { phase in
                 switch phase {
-                case .active(let p): hover = dur > 0 ? Double(p.x / w) * dur : nil
-                case .ended: hover = nil
+                case .active(let p): hoverX = dur > 0 ? Double(p.x) : nil
+                case .ended: hoverX = nil
                 }
             }
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { g in
                         guard dur > 0 else { return }
-                        let t = min(max(Double(g.location.x / w), 0), 1) * dur
+                        let t = time(at: Double(g.location.x), width: w)
                         dragging = t
-                        hover = t
+                        hoverX = min(max(Double(g.location.x), 0), w)
                         if Date().timeIntervalSince(lastSeek) > 0.08 {
                             lastSeek = Date()
                             player.seek(to: t, exact: false)
@@ -476,19 +486,159 @@ struct SeekBar: View {
                     }
                     .onEnded { g in
                         guard dur > 0 else { return }
-                        let t = min(max(Double(g.location.x / w), 0), 1) * dur
-                        player.seek(to: t, exact: true)
+                        player.seek(to: time(at: Double(g.location.x), width: w), exact: true)
                         dragging = nil
                     }
             )
         }
         .frame(height: 20)
-        .animation(.easeOut(duration: 0.12), value: hover != nil)
+        .zIndex(1)
+        .animation(.easeOut(duration: 0.12), value: hoverX != nil)
+    }
+
+    struct BarState {
+        var chapters: [Chapter]
+        var segments: [BarSegment]
+        var buffered: Double
+        var draft: (Double, Double?)?
+        var pos: Double
+        var tall: Bool
+        var pointer: Double?
+    }
+
+    /// Chapters split the bar with small gaps, like youtube.com's; the one
+    /// under the pointer grows taller.
+    private func drawBar(_ ctx: GraphicsContext, size: CGSize, _ st: BarState, frac: (Double) -> Double) {
+        let w = size.width, h = size.height
+        let pos = st.pos
+        var spans: [(Double, Double)] = [(0, w)]
+        if player.duration > 0 {
+            for c in st.chapters {
+                let x = frac(c.start) * w
+                if x - spans[spans.count - 1].0 > 4 && w - x > 4 {
+                    spans[spans.count - 1].1 = x - 1
+                    spans.append((x + 1, w))
+                }
+            }
+        }
+        let chaptered = spans.count > 1
+        let base: Double = st.tall ? 6 : 4
+        for (x0, x1) in spans {
+            let hovered = chaptered && st.pointer.map { $0 >= x0 - 1 && $0 <= x1 + 1 } == true
+            var c = ctx
+            c.clip(to: Path(CGRect(x: x0, y: 0, width: max(x1 - x0, 0), height: h)))
+            drawLayers(c, st, width: w, height: h, barHeight: hovered ? 10 : base, frac: frac)
+        }
+        if let d = st.draft {
+            let e = d.1 ?? pos
+            let a = w * min(frac(d.0), frac(e))
+            ctx.fill(Path(CGRect(x: a, y: h / 2 - 4, width: max(w * abs(frac(e) - frac(d.0)), 2), height: 8)), with: .color(.yellow.opacity(0.7)))
+        }
+    }
+
+    /// Trough, buffered and played parts, and SponsorBlock segments.
+    private func drawLayers(_ ctx: GraphicsContext, _ st: BarState, width w: Double, height h: Double, barHeight bh: Double, frac: (Double) -> Double) {
+        let y = (h - bh) / 2
+        func bar(_ x0: Double, _ x1: Double, _ color: Color) {
+            guard x1 > x0 else { return }
+            ctx.fill(Path(roundedRect: CGRect(x: x0, y: y, width: x1 - x0, height: bh), cornerRadius: bh / 2), with: .color(color))
+        }
+        bar(0, w, .white.opacity(0.25))
+        bar(0, w * frac(st.buffered), .white.opacity(0.4))
+        for s in st.segments where !s.point {
+            let a = w * frac(s.start)
+            ctx.fill(Path(CGRect(x: a, y: y, width: max(w * frac(s.end) - a, 2), height: bh)), with: .color(s.color.opacity(0.85)))
+        }
+        bar(0, w * frac(st.pos), tint)
+        for s in st.segments where s.point {
+            ctx.fill(Path(CGRect(x: w * frac(s.start) - 1.5, y: h / 2 - 5, width: 3, height: 10)), with: .color(s.color))
+        }
+    }
+
+    /// The time at `x`, snapped to a chapter start within a few points.
+    func time(at x: Double, width w: Double) -> Double {
+        let dur = player.duration
+        let t = min(max(x / w, 0), 1) * dur
+        let slack = 6 * dur / w
+        let near = player.chapters.map(\.start).filter { abs($0 - t) <= slack }.min { abs($0 - t) < abs($1 - t) }
+        return near ?? t
     }
 
     func label(at t: Double) -> String {
         let seg = player.barSegments.first { !$0.point && t >= $0.start && t < $0.end }
-        return seg.map { "\(Format.time(t)) • \($0.label)" } ?? Format.time(t)
+        var tip = seg.map { "\(Format.time(t)) • \($0.label)" } ?? Format.time(t)
+        if let c = player.chapters.last(where: { $0.start <= t }), !c.title.isEmpty {
+            tip = c.title + "\n" + tip
+        }
+        return tip
+    }
+}
+
+/// The frame and time shown above the seek bar while hovering it.
+struct HoverPreview: View {
+    let text: String
+    let frame: (Storyboard, Storyboard.Frame)?
+
+    var body: some View {
+        VStack(spacing: 4) {
+            if let fr = frame {
+                StoryboardFrame(frame: fr.1, size: CGSize(width: fr.0.width, height: fr.0.height))
+                    .frame(width: CGFloat(fr.0.width), height: CGFloat(fr.0.height))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            Text(text)
+                .font(.caption.monospacedDigit())
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .frame(maxWidth: frame.map { CGFloat($0.0.width) } ?? 240)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 4))
+        }
+        .foregroundStyle(.white)
+    }
+}
+
+/// One frame out of a storyboard sheet.
+struct StoryboardFrame: View {
+    let frame: Storyboard.Frame
+    let size: CGSize
+    @State private var sheet: NSImage?
+    @State private var loaded: String?
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if let img = sheet, loaded == frame.sheet, let cg = crop(img) {
+                Image(decorative: cg, scale: 1).resizable()
+            }
+        }
+        .onAppear(perform: load)
+        .onChange(of: frame.sheet) { _, _ in load() }
+    }
+
+    private func crop(_ img: NSImage) -> CGImage? {
+        guard let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let r = CGRect(x: frame.x, y: frame.y, width: Int(size.width), height: Int(size.height))
+            .intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        return r.isEmpty ? nil : cg.cropping(to: r)
+    }
+
+    private func load() {
+        let want = frame.sheet
+        if loaded == want && sheet != nil { return }
+        if let c = ImageLoader.shared.cached(want) {
+            sheet = c
+            loaded = want
+            return
+        }
+        ImageLoader.shared.load(want) { img in
+            // Only the sheet still wanted: the pointer may have moved on.
+            if frame.sheet == want {
+                sheet = img
+                loaded = want
+            }
+        }
     }
 }
 

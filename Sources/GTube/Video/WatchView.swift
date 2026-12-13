@@ -189,11 +189,45 @@ struct WatchView: View {
                         .buttonStyle(.borderless)
                         .fontWeight(.semibold)
                 }
+                if !d.chapters.isEmpty { chapters(d.chapters) }
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// One card per chapter (thumbnail, time, title); a click seeks to it.
+    func chapters(_ list: [Chapter]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Chapters").font(.headline)
+            ScrollView(.horizontal, showsIndicators: true) {
+                LazyHStack(alignment: .top, spacing: 8) {
+                    ForEach(Array(list.enumerated()), id: \.offset) { _, c in
+                        Button { AppModel.shared.player.seek(to: c.start) } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                RemoteImage(url: c.thumbnail)
+                                    .frame(width: 160, height: 90)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                Text(Format.time(c.start))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                Text(c.title)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(width: 160, alignment: .leading)
+                            }
+                            .padding(6)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(c.title)
+                    }
+                }
+                .padding(.bottom, 6)
+            }
+        }
+        .padding(.top, 4)
     }
 
     var sideColumn: some View {

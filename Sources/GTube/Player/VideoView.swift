@@ -86,8 +86,11 @@ final class VideoLayer: CAOpenGLLayer {
 /// whichever place shows the video.
 final class VideoView: NSView {
     let videoLayer = VideoLayer()
-    /// Clicks, double clicks and (in the compact player) drags.
-    var onClick: ((Int) -> Void)?
+    /// A press and its release (with the click count), and a press that
+    /// turned into dragging the compact player.
+    var onPress: ((Int) -> Void)?
+    var onRelease: ((Int) -> Void)?
+    var onPressCancelled: (() -> Void)?
     var onMouseMove: (() -> Void)?
     var dragMovesWindow = false
 
@@ -136,7 +139,7 @@ final class VideoView: NSView {
     override func mouseDown(with event: NSEvent) {
         downAt = event.locationInWindow
         dragging = false
-        if !dragMovesWindow { onClick?(event.clickCount) }
+        onPress?(event.clickCount)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -144,12 +147,15 @@ final class VideoView: NSView {
         let p = event.locationInWindow
         if hypot(p.x - d.x, p.y - d.y) >= 6 {
             dragging = true
+            // Dragging the compact player ends the press (the release may
+            // never come back here).
+            onPressCancelled?()
             window?.performDrag(with: event)
         }
     }
 
     override func mouseUp(with event: NSEvent) {
-        if dragMovesWindow && !dragging { onClick?(event.clickCount) }
+        if !dragging { onRelease?(event.clickCount) }
         downAt = nil
         dragging = false
     }

@@ -7,6 +7,11 @@ import SwiftUI
 final class ImageLoader {
     static let shared = ImageLoader()
     private var cache: [String: NSImage] = [:]
+    /// Insertion order and decoded bytes, to cap the cache by decoded size.
+    private var order: [String] = []
+    private var costs: [String: Int] = [:]
+    private var totalCost = 0
+    static let maxCost = 256 << 20
     private var pending: [String: [(NSImage) -> Void]] = [:]
     private var running = 0
     private var queue: [String] = []
@@ -37,13 +42,42 @@ final class ImageLoader {
                 running -= 1
                 let callbacks = pending.removeValue(forKey: url) ?? []
                 if let img {
-                    if cache.count > 1500 { cache.removeAll() }
-                    cache[url] = img
+                    store(url, img)
                     for c in callbacks { c(img) }
                 }
                 pump()
             }
         }
+    }
+
+    private func store(_ url: String, _ img: NSImage) {
+        let rep = img.representations.first
+        let px = max(rep?.pixelsWide ?? 0, Int(img.size.width)) * max(rep?.pixelsHigh ?? 0, Int(img.size.height))
+        let cost = max(px * 4, 1)
+        if cache[url] == nil { order.append(url) } else { totalCost -= costs[url] ?? 0 }
+        cache[url] = img
+        costs[url] = cost
+        totalCost += cost
+        // Oldest first, until under the cap (always keeping the newest).
+        var drop = 0
+        while totalCost > Self.maxCost && drop < order.count - 1 {
+            let u = order[drop]
+            totalCost -= costs.removeValue(forKey: u) ?? 0
+            cache[u] = nil
+            drop += 1
+        }
+        if drop > 0 { order.removeFirst(drop) }
+    }
+
+    /// Drops `urls` from the cache (big images only needed for a while).
+    func forget(_ urls: [String]) {
+        let gone = Set(urls.filter { cache[$0] != nil })
+        if gone.isEmpty { return }
+        for u in gone {
+            cache[u] = nil
+            totalCost -= costs.removeValue(forKey: u) ?? 0
+        }
+        order.removeAll { gone.contains($0) }
     }
 
     nonisolated static func fetch(_ url: String) async -> NSImage? {

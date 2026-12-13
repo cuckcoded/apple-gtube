@@ -40,6 +40,9 @@ public struct Session: Sendable {
     public var musicBootstrapped = false
     /// The player script's signature timestamp (youtube.com's `STS`).
     public var sts: Int?
+    /// Goes up whenever the cookies change (another account), so answers
+    /// for the previous one can be told apart.
+    public var generation = 0
 }
 
 public enum LikeAction: Sendable { case like, dislike, remove }
@@ -122,6 +125,7 @@ public final class Client: @unchecked Sendable {
     }
 
     public var isLoggedIn: Bool { session.loggedIn }
+    public var generation: Int { session.generation }
 
     func setSTS(_ sts: Int) { mutate { $0.sts = sts } }
 
@@ -134,6 +138,7 @@ public final class Client: @unchecked Sendable {
         mutate { s in
             s.loggedIn = jar.hasLogin
             s.cookies = jar
+            s.generation += 1
             s.userSessionId = nil
             s.delegatedSessionId = nil
             s.sessionIndex = "0"
@@ -168,9 +173,12 @@ public final class Client: @unchecked Sendable {
     /// Loads youtube.com once to learn the current client version, visitor id
     /// and account session ids, exactly like the website bootstraps itself.
     public func bootstrap() async throws {
-        let (cookie, hl) = (session.cookies.header(for: "www.youtube.com"), session.hl)
+        let s0 = session
+        let (cookie, hl, generation) = (s0.cookies.header(for: "www.youtube.com"), s0.hl, s0.generation)
         let html = try await getText("\(webOrigin)/?hl=\(hl)", headers: ["Cookie": cookie, "Accept-Language": "\(hl),en;q=0.8"])
-        let summary: String = mutate { s in
+        let summary: String? = mutate { s in
+            // Another account was picked meanwhile: these ids are not its.
+            if s.generation != generation { return nil }
             if let v = ytcfgValue(html, "INNERTUBE_CLIENT_VERSION") { s.clientVersion = v }
             s.visitorData = ytcfgValue(html, "VISITOR_DATA")
             if let sts = ytcfgValue(html, "STS").flatMap({ Int($0) }) { s.sts = sts }
@@ -198,7 +206,7 @@ public final class Client: @unchecked Sendable {
             }
             return "bootstrap: signed in: \(s.loggedIn), client \(s.clientVersion), delegated account: \(s.delegatedSessionId != nil)"
         }
-        Log.info(summary)
+        Log.info(summary ?? "bootstrap: dropped (the account changed meanwhile)")
     }
 
     /// Picks up YouTube Music's current client version (once per session).

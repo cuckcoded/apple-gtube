@@ -417,13 +417,19 @@ final class AppModel {
         library.reset()
         setAccount(nil)
         music.startSession()
+        let generation = Client.shared.generation
         Task {
             do {
                 try await Client.shared.bootstrap()
                 let acc = try await Client.shared.account()
+                // Another account was picked meanwhile; its own start follows.
+                // (Naming the new one after this answer would forget the old
+                // one as a duplicate.)
+                guard Client.shared.generation == generation else { return }
                 loggedIn = Client.shared.isLoggedIn
                 setAccount(acc)
             } catch {
+                guard Client.shared.generation == generation else { return }
                 Log.error("session start failed: \(error.localizedDescription)")
                 toast("Could not reach YouTube: \(error.localizedDescription)")
             }
@@ -570,9 +576,24 @@ final class AppModel {
     // MARK: Keyboard
 
     private func installKeyMonitor() {
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { ev in
-            MainActor.assumeIsolated { AppModel.shared.onKey(ev) } ? nil : ev
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { ev in
+            MainActor.assumeIsolated {
+                ev.type == .keyUp ? AppModel.shared.onKeyUp(ev) : AppModel.shared.onKey(ev)
+            } ? nil : ev
         }
+        // A release in another window or app never comes back here.
+        for name in [NSWindow.didResignKeyNotification, NSApplication.didResignActiveNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { _ = AppModel.shared.player.holdRelease() }
+            }
+        }
+    }
+
+    /// The spacebar pauses on release; held, it plays at double speed.
+    func onKeyUp(_ ev: NSEvent) -> Bool {
+        guard ev.keyCode == 49 else { return false }
+        if player.holdRelease() { player.togglePause() }
+        return false
     }
 
     /// The window's keyboard shortcuts. Returns whether the key was handled.
@@ -636,7 +657,8 @@ final class AppModel {
         }
         let big = p.mode == .docked || p.mode == .fullscreen
         switch true {
-        case space || key == "k": p.togglePause()
+        case space: p.holdPress()
+        case key == "k": p.togglePause()
         case key == "m": p.toggleMute()
         case key == "f" && big: p.toggleFullscreen()
         case key == "i": if p.mode == .mini { p.expand() } else { p.minimize() }

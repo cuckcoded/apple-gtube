@@ -125,6 +125,16 @@ final class PlayerModel {
     private(set) var highlight: Double?
     private(set) var highlightVisible = false
     private(set) var sbDraft: (Double, Double?)?
+    /// Chapter marks on the seek bar.
+    private(set) var chapters: [Chapter] = []
+    /// Thumbnails for the seek bar's hover preview.
+    private(set) var storyboard: Storyboard?
+    /// Held down (a click on the video or the spacebar): playing at double speed.
+    private(set) var holding = false
+    @ObservationIgnored private var pressing = false
+    @ObservationIgnored private var holdTimer: Task<Void, Never>?
+    /// While held: the speed and pause state to go back to on release.
+    @ObservationIgnored private var held: (speed: Double, paused: Bool)?
     private(set) var notice: String?
     @ObservationIgnored private var undoTarget: Int?
     @ObservationIgnored private var sbSeeking = false
@@ -219,7 +229,9 @@ final class PlayerModel {
             glFailed = true
             Log.error("video output unavailable: no OpenGL context")
         }
-        videoView.onClick = { [weak self] n in self?.videoClicked(n) }
+        videoView.onPress = { [weak self] n in self?.videoPressed(n) }
+        videoView.onRelease = { [weak self] n in self?.videoReleased(n) }
+        videoView.onPressCancelled = { [weak self] in self?.holdRelease() }
         videoView.onMouseMove = { [weak self] in self?.showControls() }
         if Tools.ytdlp == nil {
             after(1) { toast("yt-dlp was not found — playback and downloads will not work. Install it with: brew install yt-dlp") }
@@ -344,6 +356,8 @@ final class PlayerModel {
         highlight = nil
         highlightVisible = false
         sbDraft = nil
+        chapters = []
+        setStoryboard(nil)
         notice = nil
         errorText = nil
         loading = true
@@ -559,6 +573,7 @@ final class PlayerModel {
         updateAudioFilter()
         setCaptions(streams.captions, newItem: false)
         heights = streams.heights
+        setStoryboard(streams.storyboard)
         if let h = streams.height { playingHeight = h }
         mpv.set("vid", showsVideo && mpv.render != nil ? "auto" : "no")
         var opts: [String] = []
@@ -857,9 +872,67 @@ final class PlayerModel {
         notice = nil
     }
 
-    private func videoClicked(_ n: Int) {
-        togglePause()
-        if n == 2 && mode != .mini { toggleFullscreen() }
+    // MARK: Hold for double speed
+
+    /// Pausing waits for the release: holding plays at double speed instead.
+    private func videoPressed(_ n: Int) {
+        holdPress()
+        if n == 2 && mode != .mini && mode != .compact { toggleFullscreen() }
+    }
+
+    private func videoReleased(_ n: Int) {
+        if holdRelease() { togglePause() }
+        if n == 2 && mode == .compact { toggleFullscreen() }
+    }
+
+    /// A click on the video or the spacebar went down: kept down, the video
+    /// plays at double speed until `holdRelease`.
+    func holdPress() {
+        if pressing { return } // key repeat
+        pressing = true
+        holdTimer?.cancel()
+        holdTimer = after(0.4) { [weak self] in
+            guard let self else { return }
+            self.holdTimer = nil
+            guard self.current != nil else { return }
+            self.held = (self.speed, self.paused)
+            self.holding = true
+            self.mpv.set("speed", 2.0)
+            self.mpv.set("pause", false)
+        }
+    }
+
+    /// The press ended. True for a tap (the caller pauses or plays); a hold
+    /// goes back to the speed and pause state from before.
+    @discardableResult
+    func holdRelease() -> Bool {
+        guard pressing else { return false }
+        pressing = false
+        if let t = holdTimer {
+            t.cancel()
+            holdTimer = nil
+            return true
+        }
+        if let h = held {
+            held = nil
+            holding = false
+            mpv.set("speed", h.speed)
+            mpv.set("pause", h.paused)
+        }
+        return false
+    }
+
+    // MARK: Chapters and seek previews
+
+    /// Chapter marks on the seek bar, if `id` is still playing.
+    func setChapters(id: String, _ list: [Chapter]) {
+        if currentId == id { chapters = list }
+    }
+
+    private func setStoryboard(_ sb: Storyboard?) {
+        // The old video's sheets (~1.4 MB each decoded) aren't needed any more.
+        if let old = storyboard, old != sb { ImageLoader.shared.forget(old.sheets) }
+        storyboard = sb
     }
 
     func showControls() {

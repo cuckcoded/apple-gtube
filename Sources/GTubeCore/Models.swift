@@ -148,7 +148,20 @@ public struct VideoDetails: Sendable {
     public var commentsCount: String?
     public var commentSorts: [(String, String)] = []
     public var isLive = false
+    public var chapters: [Chapter] = []
     public init() {}
+}
+
+public struct Chapter: Hashable, Sendable {
+    /// Seconds.
+    public var start: Double
+    public var title: String
+    public var thumbnail: String?
+    public init(start: Double, title: String, thumbnail: String? = nil) {
+        self.start = start
+        self.title = title
+        self.thumbnail = thumbnail
+    }
 }
 
 public struct Comment: Hashable, Identifiable, Sendable {

@@ -530,7 +530,17 @@ public enum Parse {
             d.related = feedFrom(sec, opts)
             d.related.chips = []
         }
+        d.chapters = chapters(root)
         return d
+    }
+
+    /// The chapters from the player bar's markers (description or auto chapters).
+    static func chapters(_ root: JSON) -> [Chapter] {
+        guard let list = root["playerOverlays"]?.findFirst("chapters")?.array else { return [] }
+        return list.compactMap { c in
+            guard let c = c["chapterRenderer"], let ms = c["timeRangeStartMillis"]?.double else { return nil }
+            return Chapter(start: ms / 1000, title: text(c["title"]) ?? "", thumbnail: c["thumbnail"].flatMap { bestThumb($0, 160) })
+        }
     }
 
     // MARK: Comments

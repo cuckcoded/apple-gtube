@@ -17,13 +17,63 @@ public enum Tools {
         for d in ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "\(home)/.local/bin", "\(home)/.deno/bin", "/usr/bin", "/bin"] where !dirs.contains(d) {
             dirs.append(d)
         }
-        if let exe = Bundle.main.executableURL?.deletingLastPathComponent().path, !dirs.contains(exe) {
-            dirs.append(exe)
-        }
-        if let res = Bundle.main.resourceURL?.appendingPathComponent("bin").path, !dirs.contains(res) {
-            dirs.append(res)
-        }
+        if ownYtdlp != nil { dirs.append(ownBin.path) }
+        for d in bundledDirs where !dirs.contains(d) { dirs.append(d) }
         return dirs
+    }
+
+    /// Where GTube.app keeps its tools.
+    static var bundledDirs: [String] {
+        [Bundle.main.executableURL?.deletingLastPathComponent().path,
+         Bundle.main.resourceURL?.appendingPathComponent("bin").path].compactMap { $0 }
+    }
+
+    /// The folder of the bundled yt-dlp's self-updating copy.
+    static var ownBin: URL { Paths.config.appendingPathComponent("bin", isDirectory: true) }
+
+    /// The bundled yt-dlp, when nothing on the system comes before it: it is
+    /// as old as the app, and YouTube breaks old ones every few weeks, so a
+    /// copy that updates itself goes right before it.
+    static let ownYtdlp: String? = {
+        let fm = FileManager.default
+        guard let bundled = bundledDirs.map({ ($0 as NSString).appendingPathComponent("yt-dlp") }).first(where: fm.isExecutableFile(atPath:)) else { return nil }
+        var system = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        let home = fm.homeDirectoryForCurrentUser.path
+        system += ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "\(home)/.local/bin", "/usr/bin", "/bin"]
+        let bundled0 = Set(bundledDirs)
+        if system.contains(where: { !bundled0.contains($0) && fm.isExecutableFile(atPath: ($0 as NSString).appendingPathComponent("yt-dlp")) }) { return nil }
+        return bundled
+    }()
+
+    /// Brings the self-updating yt-dlp up to date (in the background, at
+    /// most once a day).
+    public static func updateTools() {
+        guard let bundled = ownYtdlp else { return }
+        Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            let own = Tools.ownBin
+            let stamp = own.appendingPathComponent("checked")
+            if let t = (try? fm.attributesOfItem(atPath: stamp.path))?[.modificationDate] as? Date, Date().timeIntervalSince(t) < 24 * 3600 { return }
+            do {
+                try fm.createDirectory(at: own, withIntermediateDirectories: true)
+                let exe = own.appendingPathComponent("yt-dlp")
+                if !fm.isExecutableFile(atPath: exe.path) {
+                    // Under another name until complete: the search must never find half a file.
+                    let tmp = own.appendingPathComponent("yt-dlp.part")
+                    try? fm.removeItem(at: tmp)
+                    try fm.copyItem(atPath: bundled, toPath: tmp.path)
+                    try fm.moveItem(at: tmp, to: exe)
+                }
+                let out = try await Tools.run(exe.path, ["-U"])
+                let text = String(decoding: out.stdout + out.stderr, as: UTF8.self)
+                let last = text.split(separator: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
+                Log.info("yt-dlp -U: \(last.trimmingCharacters(in: .whitespaces))")
+                fm.createFile(atPath: stamp.path, contents: Data())
+                try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: stamp.path)
+            } catch {
+                Log.warn("yt-dlp: could not update the bundled copy: \(error.localizedDescription)")
+            }
+        }
     }
 
     public static func find(_ name: String) -> String? {
@@ -112,6 +162,49 @@ public struct Streams: Sendable {
     public var heights: [Int]
     /// The height of the video picked.
     public var height: Int?
+    public var storyboard: Storyboard?
+}
+
+/// Thumbnails of the whole video for the seek bar: sheets of `rows` x
+/// `columns` frames, `fps` frames a second.
+public struct Storyboard: Equatable, Sendable {
+    public var sheets: [String]
+    public var width: Int
+    public var height: Int
+    public var rows: Int
+    public var columns: Int
+    public var fps: Double
+
+    public struct Frame: Equatable, Sendable {
+        public var sheet: String
+        public var x: Int
+        public var y: Int
+    }
+
+    /// The sheet holding the frame at `t` seconds, and the frame's corner in it.
+    public func frame(_ t: Double) -> Frame? {
+        let per = rows * columns
+        guard per > 0, fps > 0, !sheets.isEmpty, columns > 0 else { return nil }
+        let raw = max(t, 0) * fps
+        let i = min(raw.isFinite && raw < Double(Int32.max) ? Int(raw) : Int(Int32.max), sheets.count * per - 1)
+        let cell = i % per
+        return Frame(sheet: sheets[i / per], x: cell % columns * width, y: cell / columns * height)
+    }
+
+    /// The storyboard with frames closest to 160 pixels wide (youtube.com's).
+    static func parse(_ v: JSON) -> Storyboard? {
+        let boards: [Storyboard] = (v["formats"]?.array ?? []).compactMap { f in
+            guard f["ext"]?.string == "mhtml", let frags = f["fragments"]?.array,
+                  let w = f["width"]?.uint, let h = f["height"]?.uint, let r = f["rows"]?.uint,
+                  let c = f["columns"]?.uint, let fps = f["fps"]?.double else { return nil }
+            return Storyboard(sheets: frags.compactMap { $0["url"]?.string }, width: w, height: h, rows: r, columns: c, fps: fps)
+        }
+        // The first of the closest, like Rust's min_by_key.
+        return boards.reduce(nil) { best, s in
+            guard let b = best else { return s }
+            return abs(s.width - 160) < abs(b.width - 160) ? s : b
+        }
+    }
 }
 
 /// A video's subtitles, as yt-dlp lists them.
@@ -206,7 +299,7 @@ public enum Extract {
         var heights = Array(Set((v["formats"]?.array ?? []).compactMap(height)))
         heights.sort(by: >)
         return Streams(url: url, userAgent: ua, availableAt: available, captions: captions(v), heights: heights,
-                       height: formats.lazy.compactMap(height).first)
+                       height: formats.lazy.compactMap(height).first, storyboard: Storyboard.parse(v))
     }
 
     /// A subtitle format's URL, if it is one of YouTube's timedtext URLs.

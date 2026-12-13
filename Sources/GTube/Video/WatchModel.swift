@@ -241,6 +241,7 @@ final class WatchModel {
             video = v
         }
         player.setDetails(id: d.id, title: d.title, channel: d.channel.title)
+        player.setChapters(id: d.id, d.chapters)
         details = d
         subscribed = d.subscribed ?? false
         likeStatus = d.likeStatus

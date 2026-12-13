@@ -4,6 +4,20 @@ import XCTest
 final class ParseTests: XCTestCase {
     func j(_ s: String) -> JSON { try! JSON(string: s) }
 
+    func testChapters() {
+        func ch(_ ms: Int, _ t: String) -> [String: Any] {
+            ["chapterRenderer": ["title": ["simpleText": t], "timeRangeStartMillis": ms,
+                                 "thumbnail": ["thumbnails": [["url": "s", "width": 168], ["url": "l", "width": 336]]]]]
+        }
+        let v = JSON(any: ["playerOverlays": ["playerOverlayRenderer": ["x": ["markersMap": [
+            ["key": "ANIMATION_ANNOTATION_MARKERS", "value": ["markers": [Any]()]],
+            ["key": "DESCRIPTION_CHAPTERS", "value": ["chapters": [ch(0, "Intro"), ch(90500, "Main")]]],
+        ] as [Any]]]]] as [String: Any])
+        let c = Parse.next(v, Parse.Opts(hideShorts: false)).chapters
+        XCTAssertEqual(c.count, 2)
+        XCTAssertEqual(c[1], Chapter(start: 90.5, title: "Main", thumbnail: "s"))
+    }
+
     func testPlaylistPanel() {
         let v = j(#"""
         {"currentVideoEndpoint":{"watchEndpoint":{"videoId":"b"}},
@@ -258,6 +272,22 @@ final class ExtractTests: XCTestCase {
         XCTAssertEqual(s.heights, [1080, 360])
         XCTAssertEqual(s.height, 1080)
     }
+
+    func testStoryboardFrames() throws {
+        func sb(_ w: Int, _ rows: Int) -> [String: Any] {
+            ["ext": "mhtml", "width": w, "height": w * 9 / 16, "rows": rows, "columns": rows, "fps": 0.5,
+             "fragments": [["url": "\(w)/M0.jpg"], ["url": "\(w)/M1.jpg"]]]
+        }
+        let v = JSON(any: ["url": "u", "formats": [sb(80, 10), sb(160, 5), sb(320, 3)]] as [String: Any])
+        let s = try XCTUnwrap(try Extract.parse(v).storyboard)
+        XCTAssertEqual(s.width, 160)
+        XCTAssertEqual(s.sheets.count, 2)
+        // 0.5 fps: frame 7 (14 s) is the 8th of the first sheet, frame 26 the 2nd of the next.
+        XCTAssertEqual(s.frame(14.5), Storyboard.Frame(sheet: "160/M0.jpg", x: 2 * 160, y: 90))
+        XCTAssertEqual(s.frame(52), Storyboard.Frame(sheet: "160/M1.jpg", x: 160, y: 0))
+        XCTAssertEqual(s.frame(1e6), Storyboard.Frame(sheet: "160/M1.jpg", x: 4 * 160, y: 4 * 90))
+        XCTAssertNil(try Extract.parse(JSON(any: ["url": "u"])).storyboard)
+    }
 }
 
 final class SubtitleTests: XCTestCase {
@@ -411,6 +441,19 @@ final class StatsTests: XCTestCase {
 }
 
 final class MiscTests: XCTestCase {
+    func testNetscapeRoundTrip() {
+        let file = "# Netscape HTTP Cookie File\n"
+            + ".youtube.com\tTRUE\t/\tTRUE\t0\tPREF\tf6=8\n"
+            + "#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tabc/def\r\n"
+            + ".youtube.com\tTRUE\t/\tTRUE\t1\tOLD\tgone\n"
+            + ".notyoutube.com\tTRUE\t/\tTRUE\t0\tX\ty\n"
+        for jar in [CookieJar.parseNetscape(file), CookieJar.parseNetscape(CookieJar.parseNetscape(file).toNetscape())] {
+            XCTAssertTrue(jar.hasLogin)
+            XCTAssertTrue(jar.cookies.contains { $0.name == "SAPISID" && $0.httpOnly })
+            XCTAssertEqual(jar.header(for: "www.youtube.com"), "PREF=f6=8; SAPISID=abc/def")
+        }
+    }
+
     func testCookies() {
         let text = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tabc\n#HttpOnly_.google.com\tTRUE\t/\tTRUE\t0\tSID\tx\n"
         let jar = CookieJar.parseNetscape(text)
