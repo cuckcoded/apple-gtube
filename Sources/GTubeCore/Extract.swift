@@ -57,6 +57,11 @@ public enum Tools {
             do {
                 try fm.createDirectory(at: own, withIntermediateDirectories: true)
                 let exe = own.appendingPathComponent("yt-dlp")
+                // A newer GTube brings a newer yt-dlp: start over from it.
+                func modified(_ p: String) -> Date { ((try? fm.attributesOfItem(atPath: p))?[.modificationDate] as? Date) ?? .distantPast }
+                if fm.isExecutableFile(atPath: exe.path) && modified(bundled) > modified(exe.path) {
+                    try? fm.removeItem(at: exe)
+                }
                 if !fm.isExecutableFile(atPath: exe.path) {
                     // Under another name until complete: the search must never find half a file.
                     let tmp = own.appendingPathComponent("yt-dlp.part")
@@ -68,8 +73,11 @@ public enum Tools {
                 let text = String(decoding: out.stdout + out.stderr, as: UTF8.self)
                 let last = text.split(separator: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
                 Log.info("yt-dlp -U: \(last.trimmingCharacters(in: .whitespaces))")
-                fm.createFile(atPath: stamp.path, contents: Data())
-                try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: stamp.path)
+                // A failed update is tried again next launch.
+                if out.status == 0 {
+                    fm.createFile(atPath: stamp.path, contents: Data())
+                    try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: stamp.path)
+                }
             } catch {
                 Log.warn("yt-dlp: could not update the bundled copy: \(error.localizedDescription)")
             }
@@ -114,6 +122,8 @@ public enum Tools {
         final class Box: @unchecked Sendable {
             var out = Data()
             var err = Data()
+            let lock = NSLock()
+            var cancelled = false
         }
         let box = Box()
         return try await withTaskCancellationHandler {
@@ -137,6 +147,8 @@ public enum Tools {
                 }
                 do {
                     try p.run()
+                    // Cancelled before it started: onCancel found nothing to stop.
+                    if box.lock.withLock({ box.cancelled }) { p.terminate() }
                 } catch {
                     p.terminationHandler = nil
                     try? out.fileHandleForWriting.close()
@@ -145,6 +157,7 @@ public enum Tools {
                 }
             }
         } onCancel: {
+            box.lock.withLock { box.cancelled = true }
             if p.isRunning { p.terminate() }
         }
     }

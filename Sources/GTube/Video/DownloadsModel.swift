@@ -113,7 +113,7 @@ final class DownloadsModel {
             let cats = s.sbModes.filter { $0.value == .skip && $0.key != "poi_highlight" }.map(\.key).sorted()
             if !cats.isEmpty { args += ["--sponsorblock-remove", cats.joined(separator: ",")] }
         }
-        args.append(url)
+        args += ["--", url]
 
         let task = DownloadTask(title: title, kind: kind)
         tasks.insert(task, at: 0)
@@ -128,36 +128,32 @@ final class DownloadsModel {
         p.standardError = err
         task.process = p
 
+        // The most telling stderr line: the last ERROR, else the last line.
         let lastErr = LockedString()
+        let errBuffer = LockedString()
         err.fileHandleForReading.readabilityHandler = { h in
             let d = h.availableData
-            if d.isEmpty { return }
-            for line in String(decoding: d, as: UTF8.self).components(separatedBy: "\n") where !line.isEmpty {
-                lastErr.update { cur in if line.hasPrefix("ERROR") || cur.isEmpty { cur = line } }
-            }
+            if !d.isEmpty { LockedString.keepError(d, buffer: errBuffer, last: lastErr, final: false) }
         }
         let buffer = LockedString()
         out.fileHandleForReading.readabilityHandler = { h in
             let d = h.availableData
             if d.isEmpty { return }
-            var lines: [String] = []
-            buffer.update { cur in
-                cur += String(decoding: d, as: UTF8.self)
-                while let r = cur.range(of: "\n") {
-                    lines.append(String(cur[..<r.lowerBound]))
-                    cur.removeSubrange(..<r.upperBound)
-                }
-            }
+            let lines = LockedString.lines(buffer, d, final: false)
             if !lines.isEmpty {
                 Task { @MainActor in for l in lines { task.handle(l) } }
             }
         }
         p.terminationHandler = { proc in
+            // What the handlers haven't seen yet: the last lines (GTPATH).
+            out.fileHandleForReading.readabilityHandler = nil
+            err.fileHandleForReading.readabilityHandler = nil
+            let rest = LockedString.lines(buffer, out.fileHandleForReading.readDataToEndOfFile(), final: true)
+            LockedString.keepError(err.fileHandleForReading.readDataToEndOfFile(), buffer: errBuffer, last: lastErr, final: true)
             let ok = proc.terminationStatus == 0
             let msg = lastErr.value.replacingOccurrences(of: "ERROR: ", with: "")
             Task { @MainActor in
-                out.fileHandleForReading.readabilityHandler = nil
-                err.fileHandleForReading.readabilityHandler = nil
+                for l in rest { task.handle(l) }
                 if task.state == .cancelled { return }
                 if ok {
                     task.finish(.done)
@@ -195,4 +191,28 @@ final class LockedString: @unchecked Sendable {
     private var s = ""
     var value: String { lock.withLock { s } }
     func update(_ f: (inout String) -> Void) { lock.withLock { f(&s) } }
+
+    /// Appends `d` to `buffer` and takes out the complete lines (all of it when `final`).
+    static func lines(_ buffer: LockedString, _ d: Data, final: Bool) -> [String] {
+        var lines: [String] = []
+        buffer.update { cur in
+            cur += String(decoding: d, as: UTF8.self)
+            while let r = cur.range(of: "\n") {
+                lines.append(String(cur[..<r.lowerBound]))
+                cur.removeSubrange(..<r.upperBound)
+            }
+            if final && !cur.isEmpty {
+                lines.append(cur)
+                cur = ""
+            }
+        }
+        return lines
+    }
+
+    /// Keeps in `last` the most telling stderr line: the last ERROR, else the last line.
+    static func keepError(_ d: Data, buffer: LockedString, last: LockedString, final: Bool) {
+        for line in lines(buffer, d, final: final) where !line.trimmingCharacters(in: .whitespaces).isEmpty {
+            last.update { cur in if line.hasPrefix("ERROR") || !cur.hasPrefix("ERROR") { cur = line } }
+        }
+    }
 }

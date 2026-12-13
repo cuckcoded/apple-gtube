@@ -510,6 +510,7 @@ final class MusicModel {
     func loadPlaylists() {
         playlists = []
         guard Client.shared.isLoggedIn else { return }
+        let generation = Client.shared.generation
         Task {
             var items: [(String, String, Target)] = []
             if let v = try? await Client.shared.musicBrowse("FEmusic_liked_playlists") {
@@ -522,6 +523,8 @@ final class MusicModel {
             if !items.contains(where: { $0.2 == .browseTo("VLLM") }) {
                 items.insert(("Liked music", "Auto playlist", .browseTo("VLLM")), at: 0)
             }
+            // Another account was picked meanwhile.
+            guard Client.shared.generation == generation else { return }
             playlists = items
         }
     }

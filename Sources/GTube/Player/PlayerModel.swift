@@ -139,6 +139,8 @@ final class PlayerModel {
     @ObservationIgnored private var undoTarget: Int?
     @ObservationIgnored private var sbSeeking = false
     @ObservationIgnored private var sbMuted = false
+    /// GTube muted for a segment (rather than it being muted already).
+    @ObservationIgnored private var sbDidMute = false
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
 
     // Controls.
@@ -152,7 +154,6 @@ final class PlayerModel {
     @ObservationIgnored private var report: Report?
     @ObservationIgnored private var resumeAt: Double?
     @ObservationIgnored private var itemStarted = false
-    @ObservationIgnored private var pending: (String, Double)?
     @ObservationIgnored private var lastError = ""
     @ObservationIgnored private var errorImportant = false
     @ObservationIgnored private var eofHandled = false
@@ -355,6 +356,9 @@ final class PlayerModel {
         barSegments = []
         highlight = nil
         highlightVisible = false
+        if sbDidMute { mpv.set("mute", false) }
+        sbMuted = false
+        sbDidMute = false
         sbDraft = nil
         chapters = []
         setStoryboard(nil)
@@ -363,13 +367,7 @@ final class PlayerModel {
         loading = true
         setCaptions(Captions(), newItem: true)
         updateMode()
-        let url = v.url
-        if mpv.render != nil || glFailed || !wantsVideo || mode == .hidden {
-            doLoad(url, start: start)
-        } else {
-            pending = (url, start)
-            doLoad(url, start: start)
-        }
+        doLoad(v.url, start: start)
         fetchSegments(v.id)
         startReport(v, resume: start <= 0 && !music && !v.isLive)
         notify()
@@ -499,7 +497,6 @@ final class PlayerModel {
     private func notify() { onState?() }
 
     private func doLoad(_ url: String, start: Double) {
-        pending = nil
         loadGen += 1
         let load = loadGen
         let audioOnly = !wantsVideo
@@ -1006,7 +1003,14 @@ final class PlayerModel {
         let inMute = segments.contains { $0.mode == .skip && $0.seg.action == "mute" && !$0.ignored && t >= $0.seg.start && t < $0.seg.end }
         if inMute != sbMuted {
             sbMuted = inMute
-            mpv.set("mute", inMute)
+            // Leaves the mute the user chose alone.
+            if inMute && !muted {
+                sbDidMute = true
+                mpv.set("mute", true)
+            } else if !inMute && sbDidMute {
+                sbDidMute = false
+                mpv.set("mute", false)
+            }
         }
         let hv = highlight.map { t < $0 - 2 } ?? false
         if hv != highlightVisible { highlightVisible = hv }

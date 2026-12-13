@@ -115,7 +115,7 @@ public struct CookieJar: Sendable {
         j.retain { c in
             var d = Substring(c.domain)
             while d.hasPrefix(".") { d = d.dropFirst() }
-            return d.hasSuffix("youtube.com")
+            return d == "youtube.com" || d.hasSuffix(".youtube.com")
         }
         return j
     }

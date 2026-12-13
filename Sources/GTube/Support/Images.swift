@@ -93,6 +93,8 @@ struct RemoteImage: View {
     var placeholder = true
     @State private var image: NSImage?
     @State private var loadedURL: String?
+    /// The URL asked for last (state, so late callbacks see the current one).
+    @State private var wantedURL: String?
 
     var body: some View {
         ZStack {
@@ -109,6 +111,7 @@ struct RemoteImage: View {
     }
 
     private func load() {
+        wantedURL = url
         guard let url, !url.isEmpty else {
             image = nil
             loadedURL = nil
@@ -121,7 +124,7 @@ struct RemoteImage: View {
             return
         }
         ImageLoader.shared.load(url) { img in
-            if self.url == url {
+            if wantedURL == url {
                 image = img
                 loadedURL = url
             }

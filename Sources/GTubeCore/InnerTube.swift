@@ -149,6 +149,8 @@ public final class Client: @unchecked Sendable {
         mutate { s in
             s.hl = hl
             s.gl = gl
+            // Answers bootstrapped for the old locale are dropped too.
+            s.generation += 1
         }
     }
 

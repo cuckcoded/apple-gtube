@@ -84,7 +84,8 @@ public enum Extras {
             "videoDuration": duration,
             "segments": [["segment": [seg.start, seg.end], "category": seg.category, "actionType": seg.action]],
         ]
-        var req = URLRequest(url: URL(string: "\(api)/api/skipSegments")!)
+        guard let url = URL(string: "\(api)/api/skipSegments") else { throw APIError("Invalid SponsorBlock server: \(api)") }
+        var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.httpBody = JSONBody.data(body)
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")

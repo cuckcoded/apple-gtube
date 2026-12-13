@@ -53,8 +53,8 @@ jobs:
           brew unlink mpv
           build/GTube.app/Contents/MacOS/GTube --version
       - name: Launch test
-        # Starts the app the way Finder does, checks it keeps running, and
-        # prints screenshots (small JPEGs, base64) and its log.
+        # Starts the app the way Finder does, checks it keeps running, takes
+        # screenshots (uploaded as an artifact) and prints its log.
         run: |
           shot() {
             screencapture -x "build/screen-$1.png" || return 0
@@ -101,8 +101,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          name: GTube-macos-arm64
           path: dist
-          merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*

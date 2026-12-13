@@ -605,6 +605,8 @@ struct StoryboardFrame: View {
     let size: CGSize
     @State private var sheet: NSImage?
     @State private var loaded: String?
+    /// The sheet asked for last (state, so late callbacks see the current one).
+    @State private var wanted: String?
 
     var body: some View {
         ZStack {
@@ -626,6 +628,7 @@ struct StoryboardFrame: View {
 
     private func load() {
         let want = frame.sheet
+        wanted = want
         if loaded == want && sheet != nil { return }
         if let c = ImageLoader.shared.cached(want) {
             sheet = c
@@ -634,7 +637,7 @@ struct StoryboardFrame: View {
         }
         ImageLoader.shared.load(want) { img in
             // Only the sheet still wanted: the pointer may have moved on.
-            if frame.sheet == want {
+            if wanted == want {
                 sheet = img
                 loaded = want
             }
