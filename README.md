@@ -28,8 +28,14 @@ A native macOS (SwiftUI + AppKit) YouTube and YouTube Music client: a Swift port
 
 ## Screenshots
 
-![Trending](docs/screenshots/trending.png)
-![YouTube Music home](docs/screenshots/music-home.png)
+| YouTube | YouTube Music |
+| --- | --- |
+| ![Trending](docs/screenshots/trending.png) | ![YouTube Music home](docs/screenshots/music-home.png) |
+| ![Search results](docs/screenshots/search.png) | ![YouTube Music search](docs/screenshots/music-search.png) |
+| ![A channel page](docs/screenshots/channel.png) | |
+
+The screenshots are taken by CI on every manual run of the build with
+"screenshots" ticked, signed out.
 
 ## Install
 

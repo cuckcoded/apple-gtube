@@ -58,7 +58,12 @@ final class DownloadTask: Identifiable {
     }
 
     func cancel() {
-        process?.terminate()
+        // SIGINT, like Ctrl+C: yt-dlp stops its ffmpeg too (SIGTERM would
+        // leave that running); SIGTERM if it is still around after a while.
+        if let p = process, p.isRunning {
+            p.interrupt()
+            after(5) { if p.isRunning { p.terminate() } }
+        }
         finish(.cancelled)
     }
 }

@@ -62,7 +62,9 @@ struct MusicShell: View {
     var body: some View {
         VStack(spacing: 0) {
             NavigationSplitView(columnVisibility: $columns) {
-                List(selection: Binding<MusicSection?>(get: { music.path.isEmpty && !music.nowVisible ? music.section : nil }, set: { if let s = $0 { music.go(s) } })) {
+                // The selection must not change when a page is pushed: the
+                // split view resets the detail stack on every selection change.
+                List(selection: Binding<MusicSection?>(get: { music.section }, set: { if let s = $0 { music.go(s) } })) {
                     ModeSwitch().padding(.vertical, 4)
                     Label("Home", systemImage: "house").tag(MusicSection.home)
                     Label("Explore", systemImage: "safari").tag(MusicSection.explore)

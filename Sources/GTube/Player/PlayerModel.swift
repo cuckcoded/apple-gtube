@@ -537,8 +537,10 @@ final class PlayerModel {
                 waitLeft = Int(left.rounded(.up))
                 try? await Task.sleep(nanoseconds: 200_000_000)
             }
+            // A newer load has its own countdown.
+            guard loadGen == load else { return }
             waitLeft = nil
-            if loadGen == load { playStreams(streams, start: start) }
+            playStreams(streams, start: start)
         }
     }
 
@@ -758,9 +760,18 @@ final class PlayerModel {
         loadGen += 1
         waitLeft = nil
         mpv.command(["stop"])
+        holdRelease()
         current = nil
         musicOwned = false
         segments = []
+        barSegments = []
+        highlight = nil
+        highlightVisible = false
+        chapters = []
+        setStoryboard(nil)
+        if sbDidMute { mpv.set("mute", false) }
+        sbMuted = false
+        sbDidMute = false
         forceMini = false
         if fullscreen { toggleFullscreen() }
         updateMode()
